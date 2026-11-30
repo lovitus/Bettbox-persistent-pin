@@ -1,14 +1,14 @@
-From f255ccece2b18ab2b331b0eaa87e93b652922f88 Mon Sep 17 00:00:00 2001
+From 8af5c638d25a92886cbed873c10c892c11d248b1 Mon Sep 17 00:00:00 2001
 From: fanli <fanli@fanli-m4-16-256.lan>
 Date: Fri, 13 Mar 2026 00:42:07 +0800
 Subject: [PATCH 1/4] fix(outboundgroup): avoid selecting timeout nodes when
  alive nodes exist
 
 ---
- adapter/outboundgroup/fallback.go  | 52 ++++++++++++++++-----
+ adapter/outboundgroup/fallback.go  | 52 ++++++++++++++-----
  adapter/outboundgroup/groupbase.go |  2 +-
- adapter/outboundgroup/urltest.go   | 75 +++++++++++++++++++++++-------
- 3 files changed, 99 insertions(+), 30 deletions(-)
+ adapter/outboundgroup/urltest.go   | 82 ++++++++++++++++++++++--------
+ 3 files changed, 102 insertions(+), 34 deletions(-)
 
 diff --git a/adapter/outboundgroup/fallback.go b/adapter/outboundgroup/fallback.go
 index 98aaf20a..3874891d 100644
@@ -113,7 +113,7 @@ index 98aaf20a..3874891d 100644
  
  func (f *Fallback) Providers() []P.ProxyProvider {
 diff --git a/adapter/outboundgroup/groupbase.go b/adapter/outboundgroup/groupbase.go
-index eed45e0d..15a2d0c4 100644
+index c0b48d5f..432abdab 100644
 --- a/adapter/outboundgroup/groupbase.go
 +++ b/adapter/outboundgroup/groupbase.go
 @@ -244,7 +244,7 @@ func (gb *GroupBase) URLTest(ctx context.Context, url string, expectedStatus uti
@@ -126,7 +126,7 @@ index eed45e0d..15a2d0c4 100644
  				mp[proxy.Name()] = delay
  				lock.Unlock()
 diff --git a/adapter/outboundgroup/urltest.go b/adapter/outboundgroup/urltest.go
-index 64e4def0..a857cca5 100644
+index de6319fb..18acdd65 100644
 --- a/adapter/outboundgroup/urltest.go
 +++ b/adapter/outboundgroup/urltest.go
 @@ -4,6 +4,7 @@ import (
@@ -155,8 +155,7 @@ index 64e4def0..a857cca5 100644
  	u.fastSingle.Reset()
  }
  
-@@ -103,24 +107,29 @@ func (u *URLTest) healthCheck() {
- func (u *URLTest) fast(touch bool) C.Proxy {
+@@ -105,23 +109,30 @@ func (u *URLTest) fast(touch bool) C.Proxy {
  	elm, _, shared := u.fastSingle.Do(func() (C.Proxy, error) {
  		proxies := u.GetProxies(touch)
 -		if u.selected != "" {
@@ -184,16 +183,18 @@ index 64e4def0..a857cca5 100644
 +			fastDelay    uint16
 +			hasAliveFast bool
 +			fastNotExist = true
++			fallback     = proxies[0]
 +		)
  
 -		for _, proxy := range proxies[1:] {
 -			if u.fastNode != nil && proxy.Name() == u.fastNode.Name() {
 +		for _, proxy := range proxies {
-+			if fastNode != nil && proxy.Name() == fastNode.Name() {
++			if fastNotExist && fastNode != nil && proxy.Name() == fastNode.Name() {
  				fastNotExist = false
++				fallback = proxy
  			}
  
-@@ -129,17 +138,25 @@ func (u *URLTest) fast(touch bool) C.Proxy {
+@@ -130,21 +141,26 @@ func (u *URLTest) fast(touch bool) C.Proxy {
  			}
  
  			delay := proxy.LastDelayForTestUrl(u.testUrl)
@@ -206,6 +207,10 @@ index 64e4def0..a857cca5 100644
  			}
 -
  		}
+-		if keep := u.keepDeadFastNode(proxies, fast); keep != nil {
+-			u.fastNode = keep
+-			return keep, nil
+-		}
 -		// tolerance
 -		if u.fastNode == nil || fastNotExist || !u.fastNode.AliveForTestUrl(u.testUrl) || u.fastNode.LastDelayForTestUrl(u.testUrl) > fast.LastDelayForTestUrl(u.testUrl)+u.tolerance {
 -			u.fastNode = fast
@@ -216,8 +221,9 @@ index 64e4def0..a857cca5 100644
 +			if fastNode == nil || fastNotExist || !fastNode.AliveForTestUrl(u.testUrl) || fastNode.LastDelayForTestUrl(u.testUrl) > fastDelay+u.tolerance {
 +				fastNode = fast
 +			}
-+		} else if fastNode == nil || fastNotExist || !fastNode.AliveForTestUrl(u.testUrl) {
-+			fastNode = proxies[0]
++		} else {
++			// Keep the previous member while all probes are failing.
++			fastNode = fallback
  		}
 -		return u.fastNode, nil
 +
@@ -226,7 +232,7 @@ index 64e4def0..a857cca5 100644
  	})
  	if shared && touch { // a shared fastSingle.Do() may cause providers untouched, so we touch them again
  		u.Touch()
-@@ -148,6 +165,26 @@ func (u *URLTest) fast(touch bool) C.Proxy {
+@@ -153,6 +169,26 @@ func (u *URLTest) fast(touch bool) C.Proxy {
  	return elm
  }
  
@@ -253,7 +259,7 @@ index 64e4def0..a857cca5 100644
  // SupportUDP implements C.ProxyAdapter
  func (u *URLTest) SupportUDP() bool {
  	if u.disableUDP {
-@@ -173,7 +210,7 @@ func (u *URLTest) MarshalJSON() ([]byte, error) {
+@@ -178,7 +214,7 @@ func (u *URLTest) MarshalJSON() ([]byte, error) {
  		"all":            all,
  		"testUrl":        u.testUrl,
  		"expectedStatus": u.expectedStatus,
@@ -262,7 +268,7 @@ index 64e4def0..a857cca5 100644
  		"hidden":         u.Hidden(),
  		"icon":           u.Icon(),
  		"emptyFallback":  u.EmptyFallback().Name(),
-@@ -189,7 +226,11 @@ func (u *URLTest) Proxies() []C.Proxy {
+@@ -194,7 +230,11 @@ func (u *URLTest) Proxies() []C.Proxy {
  }
  
  func (u *URLTest) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (map[string]uint16, error) {
