@@ -3,8 +3,14 @@ name: Follow upstream releases
 on:
   schedule:
     - cron: '17 18 * * *'
+  pull_request:
+    paths:
+      - .github/workflows/follow-upstream-releases.yml
+      - .github/workflows/sync-build-release.yml
+      - scripts/upstream_releases.py
+      - tests/test_upstream_releases.py
 
-concurrency: bettbox-follow-upstream-releases
+concurrency: bettbox-follow-upstream-releases-${{ github.ref }}
 
 jobs:
   discover:
@@ -15,6 +21,9 @@ jobs:
       tags: ${{ steps.pending.outputs.tags }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Test release channels and retries
+        if: github.event_name == 'pull_request'
+        run: python3 -m unittest discover -s tests -p test_upstream_releases.py -v
       - id: pending
         env:
           GH_TOKEN: ${{ github.token }}
@@ -24,7 +33,7 @@ jobs:
 
   build:
     needs: discover
-    if: needs.discover.outputs.tags != '[]'
+    if: github.event_name == 'schedule' && needs.discover.outputs.tags != '[]'
     strategy:
       fail-fast: false
       max-parallel: 1

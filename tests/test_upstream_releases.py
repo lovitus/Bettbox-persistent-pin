@@ -132,6 +132,15 @@ class PublishRelease(unittest.TestCase):
         self.assertIn("--prerelease=false", calls[-1])
         self.assertIn("--latest=true", calls[-1])
 
+    def test_reclassified_stable_is_withdrawn_before_uploading_preview_binaries(self):
+        calls = self.publish(prerelease=True, downstream=[release("v1.20.3")])
+        self.assertEqual([args[:2] for args in calls], [("release", "edit"), ("release", "upload"), ("release", "edit")])
+        self.assertIn("--draft=true", calls[0])
+        self.assertIn("--prerelease=true", calls[0])
+        self.assertIn("--latest=false", calls[0])
+        self.assertIn("--draft=false", calls[-1])
+        self.assertIn("--prerelease=true", calls[-1])
+
     def test_same_version_stable_after_preview_becomes_latest(self):
         calls = self.publish(downstream=[release("v1.20.2"), release("v1.20.3-pre1", prerelease=True)])
         self.assertIn("--latest=true", calls[-1])

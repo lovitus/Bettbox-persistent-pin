@@ -59,9 +59,13 @@ def publish(repo, tag, prerelease, commit):
         raise ValueError(f"Upstream changed the release channel for {tag} during the build")
     downstream = releases(repo)
     title = f"Bettbox {tag} · persistent pin"
-    if not any(r["tag_name"] == tag for r in downstream):
+    existing = next((r for r in downstream if r["tag_name"] == tag), None)
+    if existing is None:
         gh("release", "create", tag, "--repo", repo, "--draft", "--target", commit,
            "--title", title, "--notes-file", "release.md")
+    elif prerelease and not existing["prerelease"] and not existing["draft"]:
+        # Withdraw the stable download before replacing its assets with preview builds.
+        gh("release", "edit", tag, "--repo", repo, "--draft=true", "--prerelease=true", "--latest=false")
     # A failed initial upload leaves a draft, which discovery will retry.
     assets = sorted(str(p) for p in Path("dist").iterdir())
     gh("release", "upload", tag, *assets, "--repo", repo, "--clobber")
