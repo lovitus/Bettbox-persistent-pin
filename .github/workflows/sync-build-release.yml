@@ -1,10 +1,17 @@
 name: Sync, patch, build, sign, and release
 
 on:
-  schedule:
-    - cron: '17 18 * * *'
+  workflow_call:
+    inputs:
+      upstream_tag:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
+      upstream_tag:
+        description: Published upstream tag (defaults to the latest stable release)
+        required: false
+        type: string
       force_rebuild:
         description: Rebuild and replace assets even when this upstream tag already has a release
         required: false
@@ -43,36 +50,25 @@ jobs:
     outputs:
       should_build: ${{ steps.resolve.outputs.should_build }}
       tag: ${{ steps.resolve.outputs.tag }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      package_tag: ${{ steps.patch.outputs.package_tag }}
       upstream_sha: ${{ steps.patch.outputs.upstream_sha }}
       patched_sha: ${{ steps.patch.outputs.patched_sha }}
     steps:
       - name: Check out trusted builder
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: Resolve latest stable Bettbox release
+      - name: Resolve published Bettbox release
         id: resolve
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE_REBUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.force_rebuild || false }}
-          VALIDATION_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.validation_only || false }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild || false }}
+          VALIDATION_ONLY: ${{ inputs.validation_only || false }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REPOSITORY" != 'lovitus/Bettbox-persistent-pin' ]]; then
-            echo "This release workflow is restricted to lovitus/Bettbox-persistent-pin" >&2
-            exit 1
-          fi
-          tag="$(gh api repos/appshubcc/Bettbox/releases/latest --jq .tag_name)"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected upstream tag: $tag" >&2; exit 1; }
-
-          should_build=true
-          if [[ "$VALIDATION_ONLY" != 'true' && "$FORCE_REBUILD" != 'true' ]] && gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" >/dev/null 2>&1; then
-            should_build=false
-          fi
-
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
-          echo "Latest upstream release is $tag; should_build=$should_build"
+          python3 scripts/upstream_releases.py resolve | tee -a "$GITHUB_OUTPUT"
 
       - name: Clone exact upstream release and apply reviewed patches
         id: patch
@@ -80,10 +76,22 @@ jobs:
         shell: bash
         env:
           UPSTREAM_TAG: ${{ steps.resolve.outputs.tag }}
+          PRERELEASE: ${{ steps.resolve.outputs.prerelease }}
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch "$UPSTREAM_TAG" https://github.com/appshubcc/Bettbox.git source
+          git init -q source
           cd source
+          git remote add origin https://github.com/appshubcc/Bettbox.git
+          git fetch --depth=1 origin "refs/tags/$UPSTREAM_TAG"
+          git checkout --detach FETCH_HEAD
+
+          version="$(awk '$1 == "version:" {split($2, v, "[+]"); print v[1]}' pubspec.yaml)"
+          [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo "Invalid package version: $version" >&2; exit 1; }
+          if [[ "$PRERELEASE" == false && "$UPSTREAM_TAG" != "v$version" ]]; then
+            echo "Stable tag $UPSTREAM_TAG must match package version $version for in-app downloads" >&2
+            exit 1
+          fi
+          echo "package_tag=v$version" >> "$GITHUB_OUTPUT"
           upstream_sha="$(git rev-parse HEAD)"
           git config user.name 'bettbox-persistent-pin-builder'
           git config user.email 'actions@users.noreply.github.com'
@@ -158,7 +166,7 @@ jobs:
         if: steps.resolve.outputs.should_build == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: patched-source
+          name: ${{ steps.resolve.outputs.tag }}-patched-source
           path: source.tgz
           if-no-files-found: error
           retention-days: 7
@@ -270,7 +278,7 @@ jobs:
       - name: Download patched source
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: patched-source
+          name: ${{ needs.prepare.outputs.tag }}-patched-source
           path: _source
 
       - name: Extract patched source
@@ -439,7 +447,7 @@ jobs:
           set -euo pipefail
           flutter pub get
           dart run build_runner build
-          dart setup.dart "${{ matrix.platform }}" --arch "${{ matrix.arch }}" --env stable ${{ matrix.compatible == true && '--compatible' || '' }} ${{ matrix.standard == true && '--standard' || '' }}
+          dart setup.dart "${{ matrix.platform }}" --arch "${{ matrix.arch }}" --env ${{ needs.prepare.outputs.prerelease == 'true' && 'pre' || 'stable' }} ${{ matrix.compatible == true && '--compatible' || '' }} ${{ matrix.standard == true && '--standard' || '' }}
 
       - name: Build Windows core
         if: matrix.platform == 'windows'
@@ -478,7 +486,7 @@ jobs:
             "--release",
             "--verbose",
             "--dart-define=CORE_SHA256=$coreHash",
-            "--dart-define=APP_ENV=stable",
+            "--dart-define=APP_ENV=${{ needs.prepare.outputs.prerelease == 'true' && 'pre' || 'stable' }}",
             "--dart-define=APP_ASSET_SUFFIX=windows-$description-setup.exe"
           )
           if ('${{ matrix.standard }}' -eq 'true') { $flutterArgs += '--dart-define=APP_STANDARD=true' }
@@ -490,7 +498,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: bash
         working-directory: source
-        run: dart windows/packaging/exe/package_windows.dart --arch "${{ matrix.arch }}" ${{ matrix.compatible == true && '--compatible' || '' }} ${{ matrix.standard == true && '--standard' || '' }} --env stable
+        run: dart windows/packaging/exe/package_windows.dart --arch "${{ matrix.arch }}" ${{ matrix.compatible == true && '--compatible' || '' }} ${{ matrix.standard == true && '--standard' || '' }} --env ${{ needs.prepare.outputs.prerelease == 'true' && 'pre' || 'stable' }}
 
       - name: Verify installed Linux core permissions
         if: matrix.platform == 'linux'
@@ -516,7 +524,7 @@ jobs:
         if: matrix.platform == 'android'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: raw-Bettbox-android-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
+          name: ${{ needs.prepare.outputs.tag }}-raw-Bettbox-android-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
           path: source/dist
           if-no-files-found: error
           retention-days: 3
@@ -526,7 +534,7 @@ jobs:
         if: matrix.platform == 'macos'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: raw-Bettbox-macos-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
+          name: ${{ needs.prepare.outputs.tag }}-raw-Bettbox-macos-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
           path: source/macos-payload.tar.gz
           if-no-files-found: error
           retention-days: 3
@@ -536,7 +544,7 @@ jobs:
         if: matrix.platform == 'windows' || matrix.platform == 'linux'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: Bettbox-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.compatible == true && '-compatible' || '' }}${{ matrix.standard == true && '-standard' || '' }}
+          name: ${{ needs.prepare.outputs.tag }}-Bettbox-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.compatible == true && '-compatible' || '' }}${{ matrix.standard == true && '-standard' || '' }}
           path: source/dist
           if-no-files-found: error
           retention-days: 7
@@ -557,7 +565,7 @@ jobs:
       - name: Download raw Android APKs
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: raw-Bettbox-android-*
+          pattern: ${{ needs.prepare.outputs.tag }}-raw-Bettbox-android-*
           path: raw-android
           merge-multiple: false
 
@@ -570,7 +578,7 @@ jobs:
       - name: Decode private keystore and sign all APKs
         shell: bash
         env:
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.package_tag }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
           ANDROID_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           ANDROID_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -588,7 +596,7 @@ jobs:
       - name: Upload signed Android APKs
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: Bettbox-android-signed
+          name: ${{ needs.prepare.outputs.tag }}-Bettbox-android-signed
           # apksigner may also emit .idsig files for incremental installs.
           # Distribute the eight verified APKs, matching the upstream contract.
           path: signed-android/*.apk
@@ -616,7 +624,7 @@ jobs:
       - name: Download raw macOS application
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: raw-Bettbox-macos-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
+          name: ${{ needs.prepare.outputs.tag }}-raw-Bettbox-macos-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
           path: raw-macos
 
       - name: Sign application, rebuild DMG, notarize, and staple
@@ -625,7 +633,7 @@ jobs:
         timeout-minutes: 10
         shell: bash
         env:
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.package_tag }}
           DMG_SUFFIX: macos-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}.dmg
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -638,7 +646,7 @@ jobs:
       - name: Upload notarized macOS DMG
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: Bettbox-macos-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
+          name: ${{ needs.prepare.outputs.tag }}-Bettbox-macos-${{ matrix.arch }}${{ matrix.standard == true && '-standard' || '' }}
           path: signed-macos
           if-no-files-found: error
           retention-days: 7
@@ -656,7 +664,7 @@ jobs:
       - name: Download all distributable artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: Bettbox-*
+          pattern: ${{ needs.prepare.outputs.tag }}-Bettbox-*
           path: release-artifacts
           merge-multiple: false
 
@@ -680,7 +688,7 @@ jobs:
       - name: Download patched source
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: patched-source
+          name: ${{ needs.prepare.outputs.tag }}-patched-source
           path: source-archive
 
       - name: Verify that the old builder rejects the complete dual-variant release
@@ -688,7 +696,7 @@ jobs:
         shell: bash
         env:
           REGRESSION_BASE: ${{ inputs.regression_base }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.package_tag }}
         run: |
           set -euo pipefail
           timeout 60 git fetch --no-tags --depth=1 origin "$REGRESSION_BASE"
@@ -703,7 +711,7 @@ jobs:
       - name: Validate the complete upstream platform matrix
         shell: bash
         env:
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.package_tag }}
         run: scripts/validate-release-assets.sh dist "$RELEASE_TAG"
 
       - name: Generate source, provenance, release notes, and checksums
@@ -819,14 +827,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
-            gh release edit "$RELEASE_TAG" --title "Bettbox $RELEASE_TAG · persistent pin" --notes-file release.md --latest
-          else
-            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "Bettbox $RELEASE_TAG · persistent pin" --notes-file release.md --latest
-          fi
-          gh release upload "$RELEASE_TAG" dist/* --clobber
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: python3 scripts/upstream_releases.py publish
 
       - name: Close an earlier automation failure issue
         if: success() && github.ref == 'refs/heads/main' && !inputs.validation_only
@@ -834,6 +836,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          pending="$(python3 scripts/upstream_releases.py pending)"
+          [[ "$pending" == '[]' ]] || exit 0
           issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title == "[automation] Bettbox persistent-pin build failed") | .number' | head -n 1)"
           if [[ -n "$issue" ]]; then
             gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Recovered in ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}."
@@ -884,7 +888,7 @@ jobs:
           - Release: ${RELEASE_RESULT}
           - Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 
-          No partial GitHub Release was published. Resolve the failed job and run the workflow manually with force_rebuild enabled.
+          The daily check retries missing releases. For a manual retry, set upstream_tag to the affected published tag.
           EOF
           )"
           issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --json number,title --jq '.[] | select(.title == "[automation] Bettbox persistent-pin build failed") | .number' | head -n 1)"

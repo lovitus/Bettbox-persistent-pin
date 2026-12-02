@@ -1,6 +1,6 @@
 # Bettbox Persistent Pin Builder
 
-这个仓库自动跟随 [appshubcc/Bettbox](https://github.com/appshubcc/Bettbox) 的最新稳定 Release，把 [MetaCubeX/mihomo PR #2627](https://github.com/MetaCubeX/mihomo/pull/2627) 的完整四个提交移植到 Bettbox 内置 core，然后构建并发布 Bettbox 的完整上游平台矩阵。
+这个仓库自动跟随 [appshubcc/Bettbox](https://github.com/appshubcc/Bettbox) 的正式版和预发布版，把 [MetaCubeX/mihomo PR #2627](https://github.com/MetaCubeX/mihomo/pull/2627) 的完整四个提交移植到 Bettbox 内置 core，然后构建并发布 Bettbox 的完整上游平台矩阵。
 
 应用内的 GitHub 入口、检查更新接口和安装包下载地址都会改为：
 
@@ -25,9 +25,9 @@ https://github.com/lovitus/Bettbox-persistent-pin
 
 ## 自动化流程
 
-工作流每天检查一次 Bettbox 最新稳定 Release，也支持手动强制重建。它会：
+工作流每天对照上游和本仓库已公开的 Release。从本仓库已发布的 v1.20.1 起，每次检查都会逐个构建缺少的版本，包括两次检查之间发布的预览版。失败的版本留待下次补建，其余版本继续处理。手动运行可用 `upstream_tag` 指定某个已公开的版本，留空时沿用上游最新正式版。
 
-1. 解析上游最新稳定 tag，并克隆该 tag 的精确源码。
+1. 读取上游 Release 的预发布标记，检出对应 tag 的精确源码。
 2. 按顺序应用四个 core patch。
 3. 将应用内仓库常量和 About 页面链接改到本仓库。
 4. 验证只改动经过审核的 9 个文件，并运行完整 mihomo 测试。
@@ -35,6 +35,8 @@ https://github.com/lovitus/Bettbox-persistent-pin
 6. 签名 Android APK；签名、公证并 staple macOS DMG。
 7. 只有全部矩阵和签名任务成功，且 34 个同版号发行文件完整、非空、没有额外文件后，才创建同版号 Release。
 8. 发布 SHA256SUMS、SOURCE_PROVENANCE.json 和 patched source archive。
+
+预览版在 GitHub 上标记为 Pre-release，可从 Releases 页面手动下载。应用内检查更新始终读取本仓库的最新正式版。已安装预览版的用户也会收到同版号正式版。安装包文件名沿用应用版本，例如 `v1.20.3-pre1` 和 `v1.20.3` 在各自的 Release 下都使用 `Bettbox-1.20.3-…`。
 
 如果未来上游改动导致补丁冲突、上游矩阵与本仓库经过审核的矩阵不一致、任一平台失败或 Apple 公证失败，工作流不会发布残缺 Release，而会创建或更新一个自动化故障 Issue。矩阵变化必须先同步审核，避免新平台被静默漏构建。
 
