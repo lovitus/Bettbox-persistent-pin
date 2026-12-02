@@ -48,6 +48,10 @@ if grep -Fq "https://github.com/appshubcc/Bettbox" lib/views/about.dart; then
   exit 1
 fi
 
+# Installed previews should move to the stable release even at the same package version.
+grep -Fq 'https://github.com/$repository/releases/latest' lib/common/request.dart
+grep -Fq 'compared == 0 && globalState.isPreRelease' lib/common/request.dart
+
 grep -Fq 'PersistentPin                   bool' core/Clash.Meta/adapter/outboundgroup/parser.go
 grep -Fq 'group:"persistent-pin,omitempty"' core/Clash.Meta/adapter/outboundgroup/parser.go
 grep -Fq 'group:"pin-unhealthy-log-interval,omitempty"' core/Clash.Meta/adapter/outboundgroup/parser.go

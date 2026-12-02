@@ -1,0 +1,40 @@
+name: Follow upstream releases
+
+on:
+  schedule:
+    - cron: '17 18 * * *'
+
+concurrency: bettbox-follow-upstream-releases
+
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      tags: ${{ steps.pending.outputs.tags }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - id: pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tags="$(python3 scripts/upstream_releases.py pending)"
+          echo "tags=$tags" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: discover
+    if: needs.discover.outputs.tags != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        tag: ${{ fromJSON(needs.discover.outputs.tags) }}
+    name: ${{ matrix.tag }}
+    permissions:
+      contents: write
+      issues: write
+    uses: ./.github/workflows/sync-build-release.yml
+    with:
+      upstream_tag: ${{ matrix.tag }}
+    secrets: inherit
