@@ -1,6 +1,7 @@
 name: Follow upstream releases
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: '17 18 * * *'
   pull_request:
@@ -33,7 +34,7 @@ jobs:
 
   build:
     needs: discover
-    if: github.event_name == 'schedule' && needs.discover.outputs.tags != '[]'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.discover.outputs.tags != '[]'
     strategy:
       fail-fast: false
       max-parallel: 1

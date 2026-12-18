@@ -101,10 +101,7 @@ jobs:
           # Fetch by immutable commit without changing the selected release HEAD.
           git fetch --no-tags --depth=1 origin 5df714e0d5f133f3a4146dc2b1adfb2311f5f0d0
 
-          git am --3way --directory=core/Clash.Meta ../patches/0001-*.patch
-          git am --3way --directory=core/Clash.Meta ../patches/0002-*.patch
-          git am --3way --directory=core/Clash.Meta ../patches/0003-*.patch
-          git am --3way --directory=core/Clash.Meta ../patches/0004-*.patch
+          python3 ../scripts/apply-upstream-patches.py
 
           ../scripts/patch-app-links.sh .
           git add lib/common/constant.dart lib/views/about.dart
@@ -375,6 +372,11 @@ jobs:
           sudo xcode-select -s "$xcode"
           xcodebuild -version
 
+      - name: Install unzip (Windows)
+        if: ${{ matrix.platform == 'windows' && !contains(matrix.os, 'arm') }}
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
+
       - name: Set up Flutter
         if: ${{ !contains(matrix.os, 'arm') }}
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -428,10 +430,10 @@ jobs:
         working-directory: source/core
         run: |
           set -euo pipefail
-          sing_tun_version="$(grep -E 'github\.com/metacubex/sing-tun[[:space:]]+v[^[:space:]]+' go.mod | awk '{print $2}')"
-          go mod download "github.com/metacubex/sing-tun@${sing_tun_version}"
-          mod_cache="$(cygpath -u "$(go env GOMODCACHE)")"
-          tun_file="${mod_cache}/github.com/metacubex/sing-tun@${sing_tun_version}/tun_windows.go"
+          go mod download github.com/metacubex/sing-tun
+          tun_dir="$(go list -m -f '{{.Dir}}' github.com/metacubex/sing-tun)"
+          test -n "$tun_dir"
+          tun_file="$(cygpath -u "$tun_dir")/tun_windows.go"
           chmod +w "$tun_file"
           perl -pi -e 's/inetIf\.ForwardingEnabled = true/inetIf.ForwardingEnabled = false/g' "$tun_file"
           grep -Fq 'inetIf.ForwardingEnabled = false' "$tun_file"
@@ -447,7 +449,19 @@ jobs:
           set -euo pipefail
           flutter pub get
           dart run build_runner build
-          dart setup.dart "${{ matrix.platform }}" --arch "${{ matrix.arch }}" --env ${{ needs.prepare.outputs.prerelease == 'true' && 'pre' || 'stable' }} ${{ matrix.compatible == true && '--compatible' || '' }} ${{ matrix.standard == true && '--standard' || '' }}
+          build() {
+            dart setup.dart "${{ matrix.platform }}" --arch "${{ matrix.arch }}" --env ${{ needs.prepare.outputs.prerelease == 'true' && 'pre' || 'stable' }} ${{ matrix.compatible == true && '--compatible' || '' }} ${{ matrix.standard == true && '--standard' || '' }}
+          }
+          if [[ "${{ matrix.platform }}" != android ]]; then
+            build
+          else
+            log="$RUNNER_TEMP/android-build.log"
+            for attempt in 1 2 3; do
+              if build 2>&1 | tee "$log"; then break; fi
+              if [[ $attempt == 3 ]] || ! grep -Fq 'Received status code 429' "$log"; then exit 1; fi
+              sleep $((attempt * 60))
+            done
+          fi
 
       - name: Build Windows core
         if: matrix.platform == 'windows'
