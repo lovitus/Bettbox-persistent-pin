@@ -104,7 +104,8 @@ jobs:
           python3 ../scripts/apply-upstream-patches.py
 
           ../scripts/patch-app-links.sh .
-          git add lib/common/constant.dart lib/views/about.dart
+          git add lib/common/constant.dart lib/views/about.dart lib/common/system.dart \
+            linux/packaging/{deb,rpm}/make_config.yaml
           git commit -m 'chore(builder): point updates and releases to lovitus builder'
 
           echo "upstream_sha=$upstream_sha" >> "$GITHUB_OUTPUT"
@@ -357,10 +358,11 @@ jobs:
           sudo apt-get update -o Acquire::Retries=3 -o Acquire::ForceIPv4=true
           sudo apt-get install -y -o Acquire::Retries=3 -o Acquire::ForceIPv4=true --fix-missing libcurl4-openssl-dev ninja-build libgtk-3-dev rpm
 
+      # Compatible targets still use GOAMD64=v1. New setup.dart requires nogreenteagc.
       - name: Set up Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: ${{ matrix.compatible == true && '1.24.x' || '1.25.x' }}
+          go-version: '1.25.x'
           cache-dependency-path: source/core/go.sum
 
       - name: Select Xcode 26 (macOS)
@@ -793,7 +795,7 @@ jobs:
             }' > dist/SOURCE_PROVENANCE.json
 
           cat > release.md <<EOF
-          This release is built from [appshubcc/Bettbox ${RELEASE_TAG}](https://github.com/appshubcc/Bettbox/releases/tag/${RELEASE_TAG}) and applies **only the complete four-commit series from [mihomo PR #2627](https://github.com/MetaCubeX/mihomo/pull/2627)**, adapted to the mihomo version vendored by Bettbox.
+          This release is built from [appshubcc/Bettbox ${RELEASE_TAG}](https://github.com/appshubcc/Bettbox/releases/tag/${RELEASE_TAG}) and applies the four-commit series from [mihomo PR #2627](https://github.com/MetaCubeX/mihomo/pull/2627), adapted to the mihomo version vendored by Bettbox.
 
           The application's GitHub link, update check, and automatic asset download all point to this repository.
 
@@ -804,7 +806,7 @@ jobs:
           - Android: eight APKs covering arm64-v8a, x86_64, armeabi-v7a and universal for both editions, signed with this repository's stable keystore.
           - Windows: six unsigned installers (amd64, arm64 and amd64-compatible in each edition) and two unsigned slim portable ZIPs (amd64 and amd64-compatible).
           - macOS: four DMGs for Apple Silicon and Intel (macOS 12+) across both editions, Developer ID signed, Apple-notarized and stapled.
-          - Linux: fourteen packages across both editions. Each supplies AppImage, DEB and RPM for amd64 and amd64-compatible, plus a DEB for arm64.
+          - Linux: fourteen packages across both editions. Each supplies AppImage, DEB and RPM for amd64 and amd64-compatible, plus a DEB for arm64. Linux file capabilities remain restricted to network administration, raw sockets and binding privileged ports. Process identification requiring CAP_SYS_PTRACE may be unavailable.
 
           All 24 upstream matrix entries and the signing jobs must succeed before publication. The artifact gate requires all 34 version-matched distributables. The in-app updater uses sha256sums.txt to check downloads. SHA256SUMS also covers that manifest, the patched source archive and SOURCE_PROVENANCE.json.
 

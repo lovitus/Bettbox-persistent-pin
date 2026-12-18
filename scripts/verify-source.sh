@@ -32,6 +32,17 @@ lib/common/constant.dart
 lib/views/about.dart
 EOF
 )
+linux_files=(lib/common/system.dart linux/packaging/{deb,rpm}/make_config.yaml)
+if git grep -q cap_sys_ptrace "$upstream_commit" -- lib/common/system.dart; then
+  expected_files="$(printf '%s\n' "$expected_files" "${linux_files[@]}" | LC_ALL=C sort)"
+  for path in "${linux_files[@]}"; do
+    grep -Fq 'cap_net_admin,cap_net_bind_service,cap_net_raw=+ep' "$path"
+  done
+fi
+if grep -Fq cap_sys_ptrace "${linux_files[@]}"; then
+  echo 'unexpected Linux process tracing capability' >&2
+  exit 1
+fi
 actual_files="$(git diff --name-only "${upstream_commit}..HEAD" | LC_ALL=C sort)"
 if [[ "$actual_files" != "$expected_files" ]]; then
   echo "the patch changed files outside the reviewed scope" >&2

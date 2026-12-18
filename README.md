@@ -57,7 +57,7 @@ https://github.com/lovitus/Bettbox-persistent-pin
 | Linux | arm64 | ubuntu-24.04-arm |
 | Linux | amd64 compatible | ubuntu-22.04 |
 
-与 v1.20.1 上游保持一致：Flutter 3.47.9（Windows/Linux ARM runner 从同版本 tag 克隆 SDK）、Go 1.25.x / Compatible 1.24.x、Xcode 26、Rust stable、Java 21、Android NDK 28.2.13676358。macOS 构建和签名均使用 macos-26；运行最低版本为 macOS 12，不是 macOS 26。上游已移除独立 macOS Compatible 变体，Intel Core 统一使用 GOAMD64=v1；Windows/Linux Compatible 继续保留。
+构建使用 Flutter 3.47.9（Windows/Linux ARM runner 从同版本 tag 克隆 SDK）、Go 1.25.x（含 Compatible，支持 `nogreenteagc`，Windows/Linux 兼容版仍用 `GOAMD64=v1`）、Xcode 26、Rust stable、Java 21、Android NDK 28.2.13676358。macOS 构建和签名均使用 macos-26；运行最低版本为 macOS 12，不是 macOS 26。上游已移除独立 macOS Compatible 变体，Intel Core 统一使用 GOAMD64=v1；Windows/Linux Compatible 继续保留。
 
 表中的每个目标分别构建默认精简版和 Standard 完整版，共 24 项。默认版文件名无变体标记；需要 EasyTier、Tailscale、ZeroTier、fake-tcp 或 gVisor 的用户请下载带 `standard` 的文件。旧版按无后缀文件名更新时会进入精简版。
 
@@ -68,7 +68,7 @@ https://github.com/lovitus/Bettbox-persistent-pin
 - Android：使用本仓库固定、长期一致的独立 keystore。第一次从上游官方签名 APK 迁移时，Android 可能要求先卸载原应用；此后本仓库版本之间可正常覆盖升级。
 - macOS：四个 DMG 均使用 Developer ID Application 签名，提交 Apple notarization，必须返回 Accepted，再执行 staple、签名和 Gatekeeper 验证。整个签名公证步骤最多 10 分钟（包含上传），超时或失败不发布；`notarytool --timeout` 本身只限制结果轮询。上传使用 [Apple 文档支持的标准 S3 入口](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)，关闭 Transfer Acceleration。
 - Windows：当前没有可用的 Authenticode 证书，安装包明确作为 unsigned 发布。
-- Linux：沿用上游普通 AppImage、DEB 和 RPM 构建，不做代码签名。
+- Linux 提供未签名的 AppImage、DEB 和 RPM。安装包和应用内授权沿用 `cap_net_admin`、`cap_net_bind_service`、`cap_net_raw` 三项网络能力。不会额外授予 `cap_sys_ptrace`，依赖该权限的进程识别可能受限。
 
 工作流使用的私钥、密码和 App Store Connect API key 副本保存在 GitHub Actions encrypted repository secrets 中；仓库所有者另行保管 Git 外离线备份。任何凭据都不存在于 Git、Release、artifact 或日志。上游构建 job 不读取这些 secrets；签名在独立 job 中完成。
 
