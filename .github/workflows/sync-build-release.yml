@@ -333,6 +333,27 @@ jobs:
           yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${ndk_version}" >/dev/null 2>&1 || true
           echo "ANDROID_NDK=${ANDROID_SDK_ROOT}/ndk/${ndk_version}" >> "$GITHUB_ENV"
 
+      - name: Ensure Android SDK CMake 3.22.1
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=3.22.1
+          bin="$ANDROID_SDK_ROOT/cmake/$version/bin"
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          ready() {
+            [[ -x "$bin/cmake" && -x "$bin/ninja" ]] &&
+              "$bin/cmake" --version | grep -Fx "cmake version $version" &&
+              "$bin/ninja" --version
+          }
+          if ready; then exit 0; fi
+          for attempt in 1 2 3; do
+            if timeout 180 "$sdkmanager" --install "cmake;$version" </dev/null && ready; then exit 0; fi
+            if [[ $attempt != 3 ]]; then sleep $((attempt * 20)); fi
+          done
+          echo "::error::Android SDK CMake $version or Ninja unavailable after 3 attempts"
+          exit 1
+
       - name: Configure Cargo for Android
         if: matrix.platform == 'android'
         shell: bash
@@ -460,7 +481,10 @@ jobs:
             log="$RUNNER_TEMP/android-build.log"
             for attempt in 1 2 3; do
               if build 2>&1 | tee "$log"; then break; fi
-              if [[ $attempt == 3 ]] || ! grep -Fq 'Received status code 429' "$log"; then exit 1; fi
+              if [[ $attempt == 3 ]] || ! grep -Eq 'Received status code (408|429|500|502|503|504) |Could not (GET|HEAD) .*(Read timed out|Connection reset|Connect timed out)' "$log"; then
+                exit 1
+              fi
+              echo "::warning::Transient Android dependency download failure, retrying after $((attempt * 60))s"
               sleep $((attempt * 60))
             done
           fi
