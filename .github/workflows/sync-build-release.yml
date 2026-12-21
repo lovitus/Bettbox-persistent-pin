@@ -479,13 +479,14 @@ jobs:
             build
           else
             log="$RUNNER_TEMP/android-build.log"
-            for attempt in 1 2 3; do
+            # Maven Central rate limits last several minutes, so wait long enough to clear them.
+            for attempt in 1 2 3 4 5; do
               if build 2>&1 | tee "$log"; then break; fi
-              if [[ $attempt == 3 ]] || ! grep -Eq 'Received status code (408|429|500|502|503|504) |Could not (GET|HEAD) .*(Read timed out|Connection reset|Connect timed out)' "$log"; then
+              if [[ $attempt == 5 ]] || ! grep -Eq 'Received status code (408|429|500|502|503|504) |Could not (GET|HEAD) .*(Read timed out|Connection reset|Connect timed out)' "$log"; then
                 exit 1
               fi
-              echo "::warning::Transient Android dependency download failure, retrying after $((attempt * 60))s"
-              sleep $((attempt * 60))
+              echo "::warning::Transient Android dependency download failure, retrying after $((attempt * 180))s"
+              sleep $((attempt * 180))
             done
           fi
 
