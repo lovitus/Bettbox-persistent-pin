@@ -343,8 +343,8 @@ jobs:
           sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           ready() {
             [[ -x "$bin/cmake" && -x "$bin/ninja" ]] &&
-              "$bin/cmake" --version | grep -Fx "cmake version $version" &&
-              "$bin/ninja" --version
+              "$bin/cmake" --version | head -n 1 | grep -Eq "^cmake version $version(-|$)" &&
+              "$bin/ninja" --version >/dev/null
           }
           if ready; then exit 0; fi
           for attempt in 1 2 3; do
