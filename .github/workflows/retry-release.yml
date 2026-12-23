@@ -19,7 +19,7 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       actions: write
       checks: read
@@ -36,4 +36,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ github.event.workflow_run.id }}
           SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: python3 scripts/retry_release.py "$SOURCE_RUN" "$SOURCE_ATTEMPT" --apply
+        run: python3 scripts/retry_release.py "$SOURCE_RUN" "$SOURCE_ATTEMPT" --apply --delay 600

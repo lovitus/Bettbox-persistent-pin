@@ -50,6 +50,14 @@ class RetryReleaseTest(unittest.TestCase):
                         path='.github/workflows/sync-build-release.yml')
         self.check(True, attempt=2)
 
+    def test_signing_runner_unavailable(self):
+        self.jobs[:] = [dict(id=2, name='v1 / Sign and notarize macOS arm64 slim',
+                             conclusion='cancelled', runner_id=0, steps=[])]
+        self.check(True)
+        self.jobs[0]['conclusion'] = 'failure'
+        self.jobs[0].update(runner_id=1, steps=[dict(name='Notarize', conclusion='failure')])
+        self.check()
+
     def test_manual_cancellation(self):
         self.annotations = []
         self.check()
@@ -79,8 +87,8 @@ class RetryReleaseTest(unittest.TestCase):
             self.check()
             self.api.assert_called_once_with('actions/runs/42')
             self.run = original
-        self.run.update(run_attempt=3)
-        self.check(attempt=3)
+        self.run.update(run_attempt=5)
+        self.check(attempt=5)
 
     def test_manual_rerun_during_inspection(self):
         def changed(path, *args):

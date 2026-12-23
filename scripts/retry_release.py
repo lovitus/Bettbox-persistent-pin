@@ -4,10 +4,11 @@ import json
 import os
 import re
 import subprocess
+import time
 
 WORKFLOWS = {'.github/workflows/follow-upstream-releases.yml',
              '.github/workflows/sync-build-release.yml'}
-MAX_ATTEMPTS = 3  # Includes the initial run and any manual reruns.
+MAX_ATTEMPTS = 5  # Includes the initial run and any manual reruns.
 NO_RUNNER = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 MAVEN_LIMIT = re.compile(
     r"Could not (?:GET|HEAD) 'https://repo\.maven\.apache\.org/maven2/[^'\r\n]+"
@@ -25,7 +26,7 @@ def eligible(run, repo, attempt):
 
 def reason(job, api):
     name = job['name'].rsplit(' / ', 1)[-1]
-    if not name.startswith('Build '):
+    if not name.startswith(('Build ', 'Sign and notarize macOS ')):
         return None
     if not job.get('runner_id') and not job.get('steps'):
         annotations = json.loads(api(f"check-runs/{job['id']}/annotations"))
@@ -44,7 +45,7 @@ def reason(job, api):
     return None
 
 
-def retry(repo, run_id, attempt, api, apply=False):
+def retry(repo, run_id, attempt, api, apply=False, delay=0):
     path = f'actions/runs/{run_id}'
     run = json.loads(api(path))
     if not eligible(run, repo, attempt):
@@ -67,7 +68,9 @@ def retry(repo, run_id, attempt, api, apply=False):
     if not count:
         return False
     if apply:
-        # A manual retry might have started while logs were being inspected.
+        # Give a constrained macOS runner pool time to recover before asking again.
+        time.sleep(delay)
+        # A manual retry might have started while waiting or inspecting logs.
         if not eligible(json.loads(api(path)), repo, attempt):
             return False
         api(f'{path}/rerun-failed-jobs', '--method', 'POST')
@@ -82,6 +85,7 @@ if __name__ == '__main__':
     parser.add_argument('run_id', type=int)
     parser.add_argument('attempt', type=int)
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--delay', type=int, default=0, help='seconds to wait before rerunning')
     args = parser.parse_args()
     repository = os.environ['GITHUB_REPOSITORY']
 
@@ -90,4 +94,4 @@ if __name__ == '__main__':
             ['gh', 'api', f'repos/{repository}/{path}', *options],
             encoding='utf-8', errors='replace', timeout=90)
 
-    retry(repository, args.run_id, args.attempt, github, args.apply)
+    retry(repository, args.run_id, args.attempt, github, args.apply, max(0, min(args.delay, 1200)))
