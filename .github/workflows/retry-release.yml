@@ -21,12 +21,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      # A rerun cannot receive more access than the token that requests it.
-      # Match the release workflow so the rerun can still create the Release.
       actions: write
       checks: read
-      contents: write
-      issues: write
+      contents: read
     steps:
       # Only load trusted default-branch code. Never check out the triggering run or its artifacts.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
