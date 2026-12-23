@@ -1,6 +1,10 @@
 name: Probe release creation
 on:
   workflow_dispatch:
+    inputs:
+      shas:
+        required: true
+        type: string
 permissions:
   contents: write
 jobs:
@@ -10,14 +14,12 @@ jobs:
       - name: Create and delete draft releases
         env:
           GH_TOKEN: ${{ github.token }}
+          SHAS: ${{ inputs.shas }}
         run: |
-          for sha in 20badfd3082ce78b5a0dd083f6851216fff45b9a "$GITHUB_SHA" 276f6ebf2d3ddbb5e1518f4b9afd3a1a7f6e258d a446077d5c2e801c158e108e1dba62f3cdcb44fd 20badfd3082ce78b5a0dd083f6851216fff45b9a 8ecf191abe179b57b0fa9c3077f65e9c8455c38e e2d04d7d686a8881a8bd0de17e04fb9797a71926 f2a429171d1ebfc4c2a40023748cfa150bb27463 e7bc44cbe5de16091e455650a30f967e26776dcc ee91bc7c3936c954b8196c32b21bc2b06fee07b8 30ab5652f4d71b02bc546be9d213ac58776c3f8d; do
-            echo "== target ${sha:0:7}"
-            for attempt in draft; do
-              if out=$(gh api repos/$GITHUB_REPOSITORY/releases -f tag_name="probe-${sha:0:7}" -f target_commitish="$sha" -f name=probe -F draft=true 2>&1); then
-                echo "created"; gh api -X DELETE repos/$GITHUB_REPOSITORY/releases/$(jq -r .id <<<"$out") && echo deleted
-              else
-                echo "failed: $out" | head -c 400; echo
-              fi
-            done
+          for sha in $SHAS; do
+            if out=$(gh api repos/$GITHUB_REPOSITORY/releases -f tag_name="probe-${sha:0:7}" -f target_commitish="$sha" -f name=probe -F draft=true 2>&1); then
+              echo "RESULT ${sha:0:7} ok"; gh api -X DELETE repos/$GITHUB_REPOSITORY/releases/$(jq -r .id <<<"$out") >/dev/null
+            else
+              echo "RESULT ${sha:0:7} fail"
+            fi
           done
