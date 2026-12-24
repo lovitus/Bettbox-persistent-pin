@@ -653,6 +653,7 @@ jobs:
     if: needs.prepare.outputs.should_build == 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.validation_only))
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         arch: [arm64, amd64]
         standard: [false, true]
